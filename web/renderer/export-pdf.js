@@ -215,7 +215,9 @@
     return { canvas: canvas, pageW: fit.pageW, pageH: fit.pageH };
   }
 
-  function canvasToJpeg(canvas, quality) {
+  // Encode the canvas with any image MIME (`image/jpeg`, `image/png`).
+  function canvasToBytes(canvas, mime, quality) {
+    var type = mime || 'image/jpeg';
     return new Promise(function (resolve, reject) {
       if (canvas.toBlob) {
         canvas.toBlob(function (blob) {
@@ -226,16 +228,20 @@
           };
           fr.onerror = function () { reject(fr.error); };
           fr.readAsArrayBuffer(blob);
-        }, 'image/jpeg', quality == null ? 0.95 : quality);
+        }, type, quality == null ? 0.95 : quality);
       } else {
         // Fallback for very old engines.
-        var dataUrl = canvas.toDataURL('image/jpeg', quality == null ? 0.95 : quality);
+        var dataUrl = canvas.toDataURL(type, quality == null ? 0.95 : quality);
         var bin = atob(dataUrl.split(',')[1]);
         var arr = new Uint8Array(bin.length);
         for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
         resolve(arr);
       }
     });
+  }
+
+  function canvasToJpeg(canvas, quality) {
+    return canvasToBytes(canvas, 'image/jpeg', quality);
   }
 
   // Assemble the final PDF bytes from the rendered canvas.
@@ -247,9 +253,17 @@
     });
   }
 
+  // PNG bytes straight from the same rendered canvas (lossless, share-friendly;
+  // PDF stays the print/archive format). No PDF wrapper, no text layer.
+  function buildPngFromCanvas(render) {
+    return canvasToBytes(render.canvas, 'image/png');
+  }
+
   root.CardwallExport = {
     renderBoardToPdf: renderBoardToPdf,
+    canvasToBytes: canvasToBytes,
     canvasToJpeg: canvasToJpeg,
+    buildPngFromCanvas: buildPngFromCanvas,
     buildPdfFromCanvas: buildPdfFromCanvas
   };
 })(typeof self !== 'undefined' ? self : this);

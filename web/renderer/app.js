@@ -46,6 +46,22 @@
   var homeSearchEl = document.getElementById('home-search');
   var homeSortEl = document.getElementById('home-sort');
 
+  // Export menu (PNG / JSON) + library import.
+  var exportMoreBtn = document.getElementById('export-more-btn');
+  var exportMenuEl = document.getElementById('export-menu');
+  var exportPngBtn = document.getElementById('export-png-btn');
+  var exportJsonBtn = document.getElementById('export-json-btn');
+  var importBtn = document.getElementById('import-json-btn');
+  var importFileEl = document.getElementById('import-file');
+
+  // In-canvas find bar.
+  var findBarEl = document.getElementById('find-bar');
+  var findInputEl = document.getElementById('find-input');
+  var findCountEl = document.getElementById('find-count');
+  var findPrevBtn = document.getElementById('find-prev');
+  var findNextBtn = document.getElementById('find-next');
+  var findCloseBtn = document.getElementById('find-close');
+
   // ---- world setup -------------------------------------------------------
   // Preset card colours — a whitelist, so a hand-edited board file can never
   // inject an arbitrary value into the DOM (main.js sanitises to the same
@@ -709,6 +725,8 @@
 
   // ---- home: the board library ------------------------------------------------
   function showHome(on) {
+    closeExportMenu();
+    closeFind();
     homeEl.hidden = !on;
     if (on) {
       renderHome();
@@ -872,6 +890,32 @@
     });
   }
 
+  // Import a board from a .json file (exported on the web edition, or a backup).
+  // The file is parsed here; the bridge sanitises it and stores it under a NEW
+  // id, so an import can never overwrite a board already in the library.
+  function importBoardFromFile(file) {
+    if (!file || !window.cardwall || typeof window.cardwall.importBoard !== 'function') return;
+    if (file.size > 50 * 1024 * 1024) { showToast('导入失败：文件太大'); return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data = null;
+      try { data = JSON.parse(String(reader.result || '')); } catch (err) { data = null; }
+      if (!data || typeof data !== 'object' || !Array.isArray(data.cards)) {
+        showToast('导入失败：这不是 TreeNote 导出的 .json 图文件');
+        return;
+      }
+      var payload = { name: data.name, cards: data.cards };
+      if (typeof data.tidy === 'boolean') payload.tidy = data.tidy;
+      window.cardwall.importBoard(payload).then(function (r) {
+        if (!r || !r.ok) { showToast('导入失败'); return null; }
+        showToast('已导入「' + r.name + '」 · ' + r.cards + ' 张卡');
+        return openBoardById(r.id).then(function () { return renderHome(); });
+      }, function () { showToast('导入失败'); });
+    };
+    reader.onerror = function () { showToast('导入失败：无法读取文件'); };
+    reader.readAsText(file);
+  }
+
   function renameBoardById(id, currentName) {
     return askName({ title: '给这幅图起个名字', value: currentName || '' }).then(function (name) {
       if (name == null) return null;
@@ -1000,6 +1044,41 @@
   if (tidyBtn) tidyBtn.addEventListener('click', function () { tidyAll(); });
   var exportPdfBtn = document.getElementById('export-pdf-btn');
   if (exportPdfBtn) exportPdfBtn.addEventListener('click', function () { exportBoardPdf(); });
+
+  // Export menu: the ▾ toggle opens PNG / JSON; any press outside the wrap,
+  // a choice, or Esc closes it again.
+  if (exportMoreBtn && exportMenuEl) {
+    exportMoreBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = exportMenuEl.hidden;
+      closeExportMenu();
+      if (open) {
+        exportMenuEl.hidden = false;
+        exportMoreBtn.setAttribute('aria-expanded', 'true');
+      }
+    });
+  }
+  if (exportPngBtn) exportPngBtn.addEventListener('click', function () { closeExportMenu(); exportBoardPng(); });
+  if (exportJsonBtn) exportJsonBtn.addEventListener('click', function () { closeExportMenu(); exportBoardJson(); });
+  window.addEventListener('pointerdown', function (e) {
+    if (exportMenuEl && !exportMenuEl.hidden &&
+        !(e.target && e.target.closest && e.target.closest('.export-wrap'))) {
+      closeExportMenu();
+    }
+  }, true);
+
+  // Library import: the hidden <input type=file> does the picking (works the
+  // same in Electron and the browser); the renderer parses, the bridge stores.
+  if (importBtn && importFileEl) {
+    importBtn.addEventListener('click', function () {
+      importFileEl.value = ''; // picking the same file twice still fires change
+      importFileEl.click();
+    });
+    importFileEl.addEventListener('change', function () {
+      var file = importFileEl.files && importFileEl.files[0];
+      if (file) importBoardFromFile(file);
+    });
+  }
 
   // Side editor wiring: live sync, finish, delete, and Enter-to-note.
   if (editorCloseEl) editorCloseEl.addEventListener('click', function () { commitEdit(); });
@@ -1156,6 +1235,7 @@
     world.cards.forEach(measure);
     if (selectedId && !CardPhysics.findCard(world, selectedId)) selectedId = null;
     syncDOM();
+    if (findState && findState.query) refreshFind(false); // DOM was rebuilt: re-mark matches
     if (selectedId && cardEls.get(selectedId)) cardEls.get(selectedId).classList.add('selected');
   }
 
@@ -1395,6 +1475,44 @@
     return true;
   }
 
+  // ---- outline keys: Enter = sibling, Tab = child, Shift+Tab = outdent ----
+  // The keyboard shape every outliner (Workflowy / 幕布) teaches: create the
+  // next card at the same level, or dive one level deeper; Shift+Tab climbs
+  // back to the grandparent (a top-level card stays put).
+  function isFormControl(el) {
+    if (!el || el === window || el === document) return false;
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.tagName === 'BUTTON') return true;
+    return el.isContentEditable === true;
+  }
+
+  function outlineSibling(card) {
+    if (card.parent) return createCard(null, card.parent);
+    // Top-level card: a new root beside it, one node gap to the right.
+    return createCard({ x: card.x + world.config.nodeGap, y: card.y }, null);
+  }
+
+  function outdentCard(id) {
+    var card = CardPhysics.findCard(world, id);
+    if (!card || !card.parent) return false;
+    var parent = CardPhysics.findCard(world, card.parent);
+    var target = parent && parent.parent ? parent.parent : null;
+    if (target === card.parent) return false;
+    var from = card.parent;
+    card.parent = target;
+    if (target) addEdgePath(card); else removeEdgePath(card.id);
+    var el = cardEls.get(card.id);
+    if (el) el.classList.toggle('card-root', !target);
+    var cid = card.id;
+    pushHistory({
+      type: 'reparent',
+      undo: function () { var c = CardPhysics.findCard(world, cid); if (c) c.parent = from; },
+      redo: function () { var c = CardPhysics.findCard(world, cid); if (c) c.parent = target; }
+    });
+    markDirty();
+    syncDOM();
+    return true;
+  }
+
   // Fold / unfold a branch. A folded card stays visible but is packed as a
   // leaf; its whole subtree is hidden from layout, picking and export. In tidy
   // mode every card is woken so the tree closes the gap right away.
@@ -1534,54 +1652,112 @@
     }
   }
 
-  // Export the current board as a PDF. The board is rasterised by the canvas
-  // renderer (so CJK text, card colours and bezier edges all come out exactly
-  // as on screen) and wrapped in a dependency-free PDF. Desktop routes the
-  // bytes through the main process for a native "Save As" dialog; the web
-  // edition downloads them directly in the browser.
+  // ---- export (PDF / PNG / JSON) -------------------------------------------
+  // The board is rasterised by the canvas renderer (so CJK text, card colours
+  // and bezier edges come out exactly as on screen). PDF wraps the JPEG in a
+  // dependency-free PDF; PNG is the same render encoded losslessly; JSON is
+  // the board itself as data — the bridge from the web "试衣间" into the
+  // desktop "书房", and a backup.
   // Cards the user can actually see: a folded branch is excluded from export
-  // so the PDF matches the screen (a hidden subtree must not inflate the page).
+  // so the export matches the screen (a hidden subtree must not inflate the page).
   function visibleCards() {
     var hidden = CardPhysics.hiddenSet(world);
     return world.cards.filter(function (c) { return !hidden.has(c.id); });
   }
 
+  function currentThemeName() {
+    var themeAttr = document.documentElement.getAttribute('data-theme');
+    return themeAttr === 'light' ? 'light' : 'dark';
+  }
+
+  function exportBaseName() {
+    return window.CardwallGeom ? window.CardwallGeom.sanitizeFilename(currentBoard.name) : 'TreeNote';
+  }
+
+  function closeExportMenu() {
+    if (!exportMenuEl) return;
+    exportMenuEl.hidden = true;
+    if (exportMoreBtn) exportMoreBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  // Hand bytes to the platform: desktop → native Save dialog; web → download.
+  function deliverFile(filename, bytes, kind) {
+    var bridge = window.cardwall;
+    if (bridge && typeof bridge.exportFile === 'function') {
+      return Promise.resolve(bridge.exportFile(filename, bytes, kind));
+    }
+    if (bridge && kind === 'pdf' && typeof bridge.exportPdf === 'function') {
+      return Promise.resolve(bridge.exportPdf(filename, bytes));
+    }
+    // Fallback anchor download (e.g. a smoke run without a bridge).
+    var mimes = { pdf: 'application/pdf', png: 'image/png', json: 'application/json' };
+    var blob = new Blob([bytes], { type: mimes[kind] || 'application/octet-stream' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    return Promise.resolve({ ok: true });
+  }
+
+  function renderForExport() {
+    return window.CardwallExport.renderBoardToPdf(visibleCards(), {
+      theme: currentThemeName(), title: currentBoard.name, dpi: 300
+    });
+  }
+
   function exportBoardPdf() {
     if (!window.CardwallExport || !window.CardwallPdf) return;
-    var themeAttr = document.documentElement.getAttribute('data-theme');
-    var themeName = themeAttr === 'light' ? 'light' : 'dark';
-    var render = window.CardwallExport.renderBoardToPdf(visibleCards(), {
-      theme: themeName, title: currentBoard.name, dpi: 300
-    });
+    var render = renderForExport();
     window.CardwallExport.buildPdfFromCanvas(render, 0.95).then(function (pdfBytes) {
-      var filename = (window.CardwallGeom ? window.CardwallGeom.sanitizeFilename(currentBoard.name) : 'TreeNote') + '.pdf';
-      if (window.cardwall && typeof window.cardwall.exportPdf === 'function') {
-        var done = window.cardwall.exportPdf(filename, pdfBytes);
+      return deliverFile(exportBaseName() + '.pdf', pdfBytes, 'pdf').then(function (r) {
         // The web edition downloads silently; confirm it so the click reads as
         // having worked. The desktop shows its own native save dialog instead.
-        if (done && typeof done.then === 'function') {
-          done.then(function (r) {
-            if (isWebPlatform && (!r || r.ok !== false)) showToast('已下载 PDF');
-          });
-        }
-      } else {
-        // Fallback anchor download (e.g. a smoke run without a bridge).
-        var blob = new Blob([pdfBytes], { type: 'application/pdf' });
-        var url = URL.createObjectURL(blob);
-        var a = document.createElement('a');
-        a.href = url; a.download = filename;
-        document.body.appendChild(a); a.click();
-        document.body.removeChild(a);
-        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-      }
+        if (isWebPlatform && (!r || r.ok !== false)) showToast('已下载 PDF');
+      });
     }).catch(function (err) {
       console.error('cardwall: PDF export failed', err);
     });
   }
 
-  // Smoke-only: render the current board to a PDF and report its shape without
-  // touching a dialog (the desktop save path is exercised manually). Lets CI
-  // prove the export pipeline (canvas -> JPEG -> PDF) actually runs end to end.
+  function exportBoardPng() {
+    if (!window.CardwallExport) return;
+    var render = renderForExport();
+    window.CardwallExport.buildPngFromCanvas(render).then(function (pngBytes) {
+      return deliverFile(exportBaseName() + '.png', pngBytes, 'png').then(function (r) {
+        if (isWebPlatform && (!r || r.ok !== false)) showToast('已下载 PNG');
+      });
+    }).catch(function (err) {
+      console.error('cardwall: PNG export failed', err);
+    });
+  }
+
+  // The portable board file: the vault's shape plus the board name.
+  function boardExportPayload() {
+    var data = serialize();
+    return {
+      version: 1,
+      name: currentBoard.name,
+      exportedAt: new Date().toISOString(),
+      tidy: !!data.tidy,
+      cards: data.cards
+    };
+  }
+
+  function exportBoardJson() {
+    var text = JSON.stringify(boardExportPayload(), null, 2);
+    var bytes = new TextEncoder().encode(text);
+    deliverFile(exportBaseName() + '.json', bytes, 'json').then(function (r) {
+      if (isWebPlatform && (!r || r.ok !== false)) showToast('已下载 JSON');
+    }).catch(function (err) {
+      console.error('cardwall: JSON export failed', err);
+    });
+  }
+
+  // Smoke-only: render the current board to a PDF / PNG and build the JSON
+  // payload without touching a dialog (the desktop save path is exercised
+  // manually). Lets CI prove all three export pipelines run end to end.
   window.__cardwallExportCheck = function () {
     return new Promise(function (resolve) {
       try {
@@ -1589,20 +1765,33 @@
           resolve({ ok: false, error: 'no export modules' });
           return;
         }
-        var themeAttr = document.documentElement.getAttribute('data-theme');
-        var themeName = themeAttr === 'light' ? 'light' : 'dark';
         var vis = visibleCards();
         var render = window.CardwallExport.renderBoardToPdf(vis, {
-          theme: themeName, title: currentBoard.name
+          theme: currentThemeName(), title: currentBoard.name
         });
-        window.CardwallExport.buildPdfFromCanvas(render, 0.92).then(function (bytes) {
+        var pdfP = window.CardwallExport.buildPdfFromCanvas(render, 0.92);
+        var pngP = window.CardwallExport.buildPngFromCanvas(render);
+        Promise.all([pdfP, pngP]).then(function (out) {
+          var bytes = out[0], png = out[1];
           var head = '';
           for (var i = 0; i < Math.min(8, bytes.length); i++) head += String.fromCharCode(bytes[i]);
+          // PNG signature: 89 50 4E 47 ("\x89PNG").
+          var pngSig = png.length > 8 && png[0] === 0x89 && png[1] === 0x50 &&
+            png[2] === 0x4e && png[3] === 0x47;
+          var jsonText = JSON.stringify(boardExportPayload());
+          var parsed = null;
+          try { parsed = JSON.parse(jsonText); } catch (e2) { parsed = null; }
+          var jsonOk = !!parsed && parsed.name === currentBoard.name &&
+            Array.isArray(parsed.cards) && parsed.cards.length === world.cards.length &&
+            typeof parsed.tidy === 'boolean' &&
+            parsed.cards.every(function (c) { return typeof c.id === 'string' && typeof c.title === 'string'; });
           resolve({
             ok: bytes.length > 100 && head.indexOf('%PDF') === 0,
             bytesLen: bytes.length, header: head,
             pageW: render.pageW, pageH: render.pageH,
-            cards: vis.length
+            cards: vis.length,
+            pngOk: pngSig && png.length > 1000, pngLen: png.length,
+            jsonOk: jsonOk, jsonLen: jsonText.length
           });
         }).catch(function (e) { resolve({ ok: false, error: String(e) }); });
       } catch (e) { resolve({ ok: false, error: String(e) }); }
@@ -1779,6 +1968,143 @@
     if (card) { measure(card); syncDOM(); }
   });
 
+  // ---- in-canvas find (⌘/Ctrl+F) --------------------------------------------
+  // Searches every card's title + note, rings all matches, and lets Enter /
+  // Shift+Enter walk them (expanding a folded ancestor and centring the card
+  // on the way). Purely a view: never edits or persists anything.
+  var findState = { query: '', matches: [], index: -1, jumped: false };
+
+  function clearFindMarks() {
+    cardEls.forEach(function (el) { el.classList.remove('find-hit', 'find-current'); });
+  }
+
+  function findMatches(query) {
+    var needle = String(query || '').trim().toLowerCase();
+    if (!needle) return [];
+    return world.cards.filter(function (c) {
+      return String(c.title || '').toLowerCase().indexOf(needle) >= 0 ||
+        String(c.note || '').toLowerCase().indexOf(needle) >= 0;
+    });
+  }
+
+  function highlightFind() {
+    clearFindMarks();
+    if (!findState.query) return;
+    findState.matches.forEach(function (c) {
+      var el = cardEls.get(c.id);
+      if (el) el.classList.add('find-hit');
+    });
+    var cur = findState.index >= 0 ? findState.matches[findState.index] : null;
+    var curEl = cur ? cardEls.get(cur.id) : null;
+    if (curEl) curEl.classList.add('find-current');
+  }
+
+  function updateFindCount() {
+    if (!findCountEl) return;
+    var total = findState.matches.length;
+    if (!findState.query) { findCountEl.textContent = ''; return; }
+    if (!total) { findCountEl.textContent = '无匹配'; return; }
+    findCountEl.textContent = (findState.index + 1) + '/' + total;
+  }
+
+  // Unfold every collapsed ancestor so the found card is actually on screen.
+  function revealForFind(card) {
+    var changed = false;
+    var cur = card;
+    var guard = 0;
+    while (cur && cur.parent && guard++ < 1000) {
+      var p = CardPhysics.findCard(world, cur.parent);
+      if (p && p.collapsed) { p.collapsed = false; changed = true; }
+      cur = p;
+    }
+    if (changed) {
+      CardPhysics.computeTreeLayout(world);
+      if (world.tidy) world.cards.forEach(function (c) { c.awake = true; c.still = 0; });
+      markDirty();
+    }
+    return changed;
+  }
+
+  function focusFoundCard(card) {
+    if (!card) return;
+    revealForFind(card);
+    select(card.id);
+    syncDOM();
+    // Centre the match in the viewport at the current zoom.
+    var vw = viewport.clientWidth, vh = viewport.clientHeight;
+    onUserInteract();
+    tweenTo({ x: vw / 2 - card.x * view.scale, y: vh / 2 - card.y * view.scale, scale: view.scale });
+  }
+
+  function refreshFind(resetIndex) {
+    if (findInputEl) findState.query = findInputEl.value || '';
+    findState.matches = findMatches(findState.query);
+    if (!findState.matches.length) findState.index = -1;
+    else if (resetIndex || findState.index < 0 || findState.index >= findState.matches.length) findState.index = 0;
+    if (resetIndex) findState.jumped = false;
+    highlightFind();
+    updateFindCount();
+  }
+
+  function stepFind(delta) {
+    var total = findState.matches.length;
+    if (!total) return;
+    if (!findState.jumped) {
+      findState.jumped = true;
+      if (delta < 0) findState.index = total - 1; // Shift+Enter starts from the last
+    } else {
+      findState.index = (findState.index + delta + total) % total;
+    }
+    highlightFind();
+    updateFindCount();
+    focusFoundCard(findState.matches[findState.index]);
+  }
+
+  function openFind() {
+    if (!findBarEl || homeVisible()) return;
+    if (guidanceEl && !guidanceEl.hidden) return;
+    findBarEl.hidden = false;
+    if (findInputEl) {
+      findInputEl.focus();
+      try { findInputEl.select(); } catch (err) { /* noop */ }
+    }
+    refreshFind(false);
+  }
+
+  function closeFind() {
+    if (!findBarEl) return;
+    findBarEl.hidden = true;
+    findState.query = '';
+    findState.matches = [];
+    findState.index = -1;
+    findState.jumped = false;
+    if (findInputEl) findInputEl.value = '';
+    clearFindMarks();
+    updateFindCount();
+  }
+
+  if (findInputEl) {
+    findInputEl.addEventListener('input', function () { refreshFind(true); });
+    findInputEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+    });
+  }
+  if (findPrevBtn) findPrevBtn.addEventListener('click', function () { stepFind(-1); });
+  if (findNextBtn) findNextBtn.addEventListener('click', function () { stepFind(1); });
+  if (findCloseBtn) findCloseBtn.addEventListener('click', function () { closeFind(); });
+
+  window.__cardwallFindInfo = function () {
+    return {
+      open: !!findBarEl && !findBarEl.hidden,
+      query: findState.query,
+      matches: findState.matches.length,
+      index: findState.index,
+      hits: document.querySelectorAll('.card.find-hit').length,
+      current: document.querySelectorAll('.card.find-current').length
+    };
+  };
+
   // ---- theme ---------------------------------------------------------------
   // Dark is the default. Cmd/Ctrl+Shift+L cycles dark -> light -> auto, where
   // auto follows the OS (prefers-color-scheme) live. The chosen mode is
@@ -1844,6 +2170,12 @@
     // The editor (viewport handler) already consumed this key; without this
     // guard an Escape that closes the editor would also clear the selection.
     if (e.defaultPrevented) return;
+    // An open export menu eats the first Escape.
+    if (e.key === 'Escape' && exportMenuEl && !exportMenuEl.hidden) {
+      e.preventDefault();
+      closeExportMenu();
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'L' || e.key === 'l')) {
       e.preventDefault();
       toggleTheme(); // works while editing too
@@ -1862,9 +2194,25 @@
       return;
     }
     if (homeVisible()) {
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        if (homeSearchEl) { homeSearchEl.focus(); homeSearchEl.select(); }
+        return;
+      }
       if (e.key === 'Escape' || e.key === 'h' || e.key === 'H') {
         e.preventDefault();
         if (currentBoard.id) showHome(false);
+      }
+      return;
+    }
+    // Find in the current board (⌘/Ctrl+F): open the bar, or refocus it.
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'f' || e.key === 'F')) {
+      e.preventDefault();
+      if (editingId) commitEdit(); // don't leave the side panel hanging open
+      if (findBarEl && !findBarEl.hidden) {
+        if (findInputEl) { findInputEl.focus(); findInputEl.select(); }
+      } else {
+        openFind();
       }
       return;
     }
@@ -1893,6 +2241,19 @@
       if (e.key === 'Escape') { e.preventDefault(); commitEdit(); }
       else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commitEdit(); }
       return;
+    }
+    // Outline keys (a card is selected, not typing): Enter → sibling,
+    // Tab → child, Shift+Tab → outdent. Form controls keep their own keys.
+    if (selectedId && !isFormControl(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === 'Enter') {
+        var selForEnter = CardPhysics.findCard(world, selectedId);
+        if (selForEnter) { e.preventDefault(); outlineSibling(selForEnter); return; }
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        if (e.shiftKey) outdentCard(selectedId);
+        else createCard(null, selectedId);
+        return;
+      }
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
       e.preventDefault();
@@ -2517,6 +2878,58 @@
       }
     }
 
+    // Outline keys (v0.11): with a card selected, Enter makes a sibling,
+    // Tab makes a child, Shift+Tab outdents back to the grandparent level.
+    // Two throwaway cards are removed again so the board ends as we found it.
+    var outlineOk = false;
+    if (rootCard2) {
+      if (editingId) commitEdit();
+      select(rootCard2.id);
+      var beforeOutline = world.cards.length;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      var sibId = editingId; // createCard opens the fresh card for typing
+      var sibCard = sibId ? CardPhysics.findCard(world, sibId) : null;
+      var sibOk = !!sibCard && sibCard.parent === rootCard2.parent &&
+        world.cards.length === beforeOutline + 1;
+      if (editingId) cancelEdit();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+      var kidId = editingId;
+      var kidCard = kidId ? CardPhysics.findCard(world, kidId) : null;
+      var kidOk = !!kidCard && !!sibCard && kidCard.parent === sibCard.id &&
+        world.cards.length === beforeOutline + 2;
+      if (editingId) cancelEdit();
+      select(kidId || null);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+      var outCard = kidId ? CardPhysics.findCard(world, kidId) : null;
+      var outOk = !!outCard && !!sibCard && outCard.parent === sibCard.parent;
+      outlineOk = sibOk && kidOk && outOk;
+      if (kidId && CardPhysics.findCard(world, kidId)) deleteCard(kidId);
+      if (sibId && CardPhysics.findCard(world, sibId)) deleteCard(sibId);
+      select(null);
+    }
+
+    // In-canvas find (v0.11): Cmd/Ctrl+F opens the bar, a query matches card
+    // text, Enter rings + centres the match — and unfolds a folded ancestor
+    // so the hit is actually on screen.
+    var findOk = false;
+    if (rootCard2 && findBarEl && findInputEl) {
+      toggleCollapse(rootCard2.id); // fold root so its child is hidden
+      var wasFolded = rootCard2.collapsed === true;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true }));
+      var findOpen = !findBarEl.hidden;
+      findInputEl.value = '节点 = 一个要点';
+      findInputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      var typed = window.__cardwallFindInfo();
+      findInputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      var jumped = window.__cardwallFindInfo();
+      findOk = wasFolded && findOpen && typed.matches === 1 &&
+        jumped.index === 0 && jumped.hits === 1 && jumped.current === 1 &&
+        rootCard2.collapsed === false;
+      findInputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      if (findBarEl && !findBarEl.hidden) closeFind();
+      select(null);
+    }
+
     // Brand + feedback surfaces (v0.9.2): the product reads as TreeNote in the
     // toolbar, the desktop has a saved-status slot, and the web-only banner must
     // stay HIDDEN on the desktop build (it would be an outright lie there).
@@ -2531,7 +2944,8 @@
     return {
       ok: hasBar && editOk && addOk && delOk && tidyFeedback && colorOk &&
         exportTagOk && exportClickable && exportLeftOfGuidance &&
-        brandOk && saveStatusOk && webBannerOk && historyOk && foldOk,
+        brandOk && saveStatusOk && webBannerOk && historyOk && foldOk &&
+        outlineOk && findOk,
       hasBar: hasBar,
       editOk: editOk,
       addOk: addOk,
@@ -2545,7 +2959,9 @@
       saveStatusOk: saveStatusOk,
       webBannerOk: webBannerOk,
       historyOk: historyOk,
-      foldOk: foldOk
+      foldOk: foldOk,
+      outlineOk: outlineOk,
+      findOk: findOk
     };
   };
 
@@ -2647,11 +3063,50 @@
       })
       .then(function (list) {
         out.listAfterDelete = list.length;
+        // Import round trip (v0.11): a board from a .json file arrives as a
+        // NEW library entry (sanitised; tidy / colour / fold / late parent
+        // kept), and deleting it leaves the library exactly as we found it.
+        return window.cardwall.importBoard({
+          name: 'smoke imported',
+          tidy: false,
+          cards: [
+            { id: 'x1', title: '导入的根', x: 0, y: 0, parent: 'x2', color: 'rose' },
+            { id: 'x2', title: '导入的父', x: 10, y: 20, parent: null, collapsed: true }
+          ]
+        });
+      })
+      .then(function (r) {
+        out.imported = !!(r && r.ok && r.id && r.name === 'smoke imported' && r.cards === 2);
+        out.importId = r && r.id;
+        return out.importId ? window.cardwall.openBoard(out.importId) : null;
+      })
+      .then(function (board) {
+        var kid = board && board.cards.filter(function (c) { return c.id === 'x1'; })[0];
+        var par = board && board.cards.filter(function (c) { return c.id === 'x2'; })[0];
+        out.importRoundTrip = !!board && board.name === 'smoke imported' && board.tidy === false &&
+          board.cards.length === 2 && !!kid && !!par &&
+          kid.parent === 'x2' && kid.color === 'rose' && par.collapsed === true;
+        return out.importId ? window.cardwall.listBoards() : null;
+      })
+      .then(function (list) {
+        out.importListed = !!list && list.some(function (b) {
+          return b.id === out.importId && b.name === 'smoke imported';
+        });
+        return out.importId ? window.cardwall.deleteBoard(out.importId) : null;
+      })
+      .then(function (r) {
+        out.importCleaned = !!(r && r.ok);
+        return window.cardwall.listBoards();
+      })
+      .then(function (list) {
+        out.listAfterImport = list.length;
         out.ok = out.visible && out.topHome && out.cards >= 1 && out.created &&
           out.opened && out.blankCard && out.listAfterCreate === before + 1 &&
           out.hasNew && out.renamed && out.renameVisible && out.deleted &&
           out.pinButton && out.pinFloats && out.pinMarked && out.unpinned &&
-          out.unstarred && out.listAfterDelete === before;
+          out.unstarred && out.listAfterDelete === before &&
+          out.imported && out.importRoundTrip && out.importListed &&
+          out.importCleaned && out.listAfterImport === before;
         return out;
       });
   };

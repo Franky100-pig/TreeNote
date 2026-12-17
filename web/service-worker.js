@@ -19,7 +19,7 @@
  *                    that a real risk)
  *   - activate     → drop old cache keys, claim clients immediately
  */
-var CACHE = 'cardwall-v4';
+var CACHE = 'cardwall-v5';
 
 var ASSETS = [
   './',
