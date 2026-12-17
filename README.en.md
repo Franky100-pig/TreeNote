@@ -22,11 +22,22 @@ A tool is worth what it remembers about you. The desktop build is a wall with **
 | **Theme follows the system** | `⌘⇧L` cycles: dark → paper-light → **follow system** (flip macOS appearance and the canvas follows live) | The desktop remembers which state you chose |
 | **Starred boards (☆ → ★)** | Click the star in a library card's corner: your everyday boards float to the top instead of being buried under whatever you edited last | The desktop remembers which boards you starred |
 | **Where you stopped** | Quit and relaunch: you land straight back on the same board, at the same pan and zoom | `session.json`, local to your machine |
-| **Export PDF** | `⌘/Ctrl+E` or the top-bar "Export PDF" button: render **the wall as it is right now** to a PDF — card colours, edges and both CJK and Latin titles/notes come out exactly as on screen, the whole map fitted onto one A4 page — to print or send on | Desktop shows a save dialog for the location; the web edition downloads it straight from the browser — your wall, take it anywhere |
+| **Export / import** | `⌘/Ctrl+E` or the "导出 PDF" button exports a PDF; the `▾` beside it also exports **PNG images** and **JSON** (the whole board as data); "导入 .json" in the library brings a board you tried on the web into the desktop | Desktop shows a save dialog, the web edition downloads — carry or back up a board, always as a new copy |
 
 **The web edition is deliberately forgetful** — reload or close the tab and everything is gone: <https://franky100-pig.github.io/TreeNote/> is a **fitting room**, not your study. If it feels right, install it on your own computer; that copy is the one that starts **remembering you**.
 
 > In one line: **the web edition helps you decide in 30 seconds whether to download; the desktop app is the one you keep.** The web build writes no localStorage, uploads nothing — what you type never leaves that tab.
+
+## What's new in v0.11.0
+
+Carry the fitting room into your study — and find things in a big map:
+
+- **JSON export / import**: the toolbar's "导出 PDF ▾" menu gains "导出 JSON", and the library gains "导入 .json" — export a board you liked on the web edition, import it on the desktop and it is yours (always a new board, never overwriting; colours, fold state and tidy state travel with it)
+- **PNG export**: "导出 PNG 图片" in the same ▾ menu renders the same 300 DPI canvas losslessly — friendlier for WeChat or slides than a PDF
+- **Outline shortcuts**: with a card selected, `Enter` adds a sibling, `Tab` a child, `Shift+Tab` outdents to the grandparent — the Workflowy / 幕布 muscle memory
+- **In-canvas find**: `⌘/Ctrl+F` searches titles and notes, rings every match, `Enter` walks them and centres each card — unfolding any folded ancestor on the way
+- **Fix**: a free-placement desktop board used to reopen re-tidied because the `tidy` flag never reached the file; now it persists
+- **Tests**: unit 74 → 77 (export-format / import-sanitising tests), 13 smoke layers extended (`tidySaved`, `pngOk` / `jsonOk`, `outlineOk`, `findOk`, import round trip)
 
 ## What's new in v0.10.0
 
