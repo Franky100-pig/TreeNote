@@ -150,7 +150,11 @@ function sanitizeBoard(data) {
     const parent = typeof c.parent === 'string' ? c.parent : null;
     if (parent && parent !== c.id && byId.has(parent)) byId.get(c.id).parent = parent;
   });
-  return { version: 1, cards };
+  // `tidy` rides along when present: a board saved while free reopens free;
+  // without it a free-placement board would silently reopen as a tidy tree.
+  var out = { version: 1, cards };
+  if (data && typeof data.tidy === 'boolean') out.tidy = data.tidy;
+  return out;
 }
 
 function readBoardFile(id) {
@@ -632,10 +636,14 @@ function createWindow() {
         const rootCard = onDisk && onDisk.cards.find((c) => c.title === '已编辑标题');
         const persist = {
           ok: !!save && save.ok && !!onDisk && onDisk.cards.length === 5 &&
-            !!rootCard && !fs.existsSync(save.path + '.tmp'),
+            !!rootCard && !fs.existsSync(save.path + '.tmp') && onDisk.tidy === true,
           saved: save && save.cards,
           diskCards: onDisk ? onDisk.cards.length : null,
           editedTitlePersisted: !!rootCard,
+          // The tidy flag must reach the file: 一键整洁 ran just before this
+          // save, so a board written without tidy:true would reopen re-tidied
+          // even when the user left it free (the regression this guards).
+          tidySaved: onDisk ? onDisk.tidy === true : null,
           tmpLeftOver: !!(save && save.path) && fs.existsSync(save.path + '.tmp'),
           path: save && save.path
         };
