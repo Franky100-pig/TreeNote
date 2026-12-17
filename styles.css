@@ -1356,3 +1356,95 @@ body {
   .home-tools { flex-direction: column; }
   #editor-note { min-height: 150px; }
 }
+
+/* ==== v0.11: export menu (PNG / JSON) + library import =================== */
+/* Export is a split control: 导出 PDF stays the primary click; the ▾ beside
+   it opens the other formats. #toolbar is pointer-events:none, so the toggle
+   and every menu item opt back in explicitly. */
+.export-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: -8px; /* read as one control with 导出 PDF */
+  pointer-events: none;
+}
+#export-more-btn {
+  pointer-events: auto;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--surface-border);
+  border-radius: 8px;
+  padding: 6px 7px;
+  cursor: pointer;
+  transition: transform 90ms ease, background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+#export-more-btn:hover,
+#export-more-btn[aria-expanded="true"] {
+  color: var(--ink);
+  border-color: var(--accent-soft-ring);
+  background: var(--surface);
+}
+#export-more-btn:active { transform: scale(0.93); }
+
+.export-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 12;
+  min-width: 196px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--panel-bg);
+  border: 1px solid var(--surface-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 34px var(--shadow);
+}
+.export-menu[hidden] { display: none; }
+.export-menu button {
+  pointer-events: auto;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 8px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.export-menu button:hover { background: var(--accent-soft); }
+
+/* Library: 导入 .json sits with the other library actions. */
+#import-json-btn {
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--surface-border);
+  border-radius: 8px;
+  padding: 7px 13px;
+  cursor: pointer;
+  transition: transform 90ms ease, border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+#import-json-btn:hover {
+  color: var(--ink);
+  border-color: var(--accent-soft-ring);
+  background: var(--surface);
+}
+#import-json-btn:active { transform: scale(0.95); }
+
+@media (pointer: coarse) {
+  #export-more-btn { padding: 9px 9px; }
+}
+
+@media (max-width: 720px) {
+  #export-more-btn { font-size: 12px; padding: 8px 7px; }
+  .export-menu { right: -60px; }
+  #import-json-btn { font-size: 12px; padding: 6px 9px; }
+}

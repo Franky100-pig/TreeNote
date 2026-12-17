@@ -28,6 +28,13 @@
       <button id="tidy-btn" type="button" title="一键整洁：把整面重新排成标准树（T）" aria-label="一键整洁">一键整洁</button>
       <button id="home-top-btn" type="button" title="返回首页（H）" aria-label="返回首页">返回首页</button>
       <button id="export-pdf-btn" type="button" title="导出 PDF（⌘/Ctrl+E）" aria-label="导出 PDF">导出 PDF</button>
+      <span class="export-wrap">
+        <button id="export-more-btn" type="button" title="更多导出：PNG 图片 / JSON 备份" aria-label="更多导出" aria-haspopup="true" aria-expanded="false">▾</button>
+        <span id="export-menu" class="export-menu" role="menu" hidden>
+          <button id="export-png-btn" type="button" role="menuitem" title="导出 PNG 图片：发微信、贴进 PPT 更顺手">导出 PNG 图片</button>
+          <button id="export-json-btn" type="button" role="menuitem" title="导出 .json：备份，或把网页版的图搬到桌面版">导出 JSON（备份 / 搬运）</button>
+        </span>
+      </span>
       <button id="guidance-btn" type="button" title="使用指南" aria-label="使用指南">Guidance</button>
     </header>
     <div id="viewport">
@@ -110,8 +117,10 @@
           </div>
           <div class="home-head-actions">
             <button id="home-back" type="button">← 返回当前图</button>
+            <button id="import-json-btn" type="button" title="从 .json 文件导入一幅图（网页版搬进桌面版 / 恢复备份）">导入 .json</button>
             <button id="new-board" type="button">＋ 新建一幅</button>
           </div>
+          <input id="import-file" type="file" accept=".json,application/json" hidden aria-hidden="true" tabindex="-1">
         </header>
         <div class="home-tools">
           <input id="home-search" type="search" placeholder="搜索图名" autocomplete="off" spellcheck="false" aria-label="搜索图名">

@@ -46,6 +46,14 @@
   var homeSearchEl = document.getElementById('home-search');
   var homeSortEl = document.getElementById('home-sort');
 
+  // Export menu (PNG / JSON) + library import.
+  var exportMoreBtn = document.getElementById('export-more-btn');
+  var exportMenuEl = document.getElementById('export-menu');
+  var exportPngBtn = document.getElementById('export-png-btn');
+  var exportJsonBtn = document.getElementById('export-json-btn');
+  var importBtn = document.getElementById('import-json-btn');
+  var importFileEl = document.getElementById('import-file');
+
   // ---- world setup -------------------------------------------------------
   // Preset card colours — a whitelist, so a hand-edited board file can never
   // inject an arbitrary value into the DOM (main.js sanitises to the same
@@ -709,6 +717,7 @@
 
   // ---- home: the board library ------------------------------------------------
   function showHome(on) {
+    closeExportMenu();
     homeEl.hidden = !on;
     if (on) {
       renderHome();
@@ -872,6 +881,32 @@
     });
   }
 
+  // Import a board from a .json file (exported on the web edition, or a backup).
+  // The file is parsed here; the bridge sanitises it and stores it under a NEW
+  // id, so an import can never overwrite a board already in the library.
+  function importBoardFromFile(file) {
+    if (!file || !window.cardwall || typeof window.cardwall.importBoard !== 'function') return;
+    if (file.size > 50 * 1024 * 1024) { showToast('导入失败：文件太大'); return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data = null;
+      try { data = JSON.parse(String(reader.result || '')); } catch (err) { data = null; }
+      if (!data || typeof data !== 'object' || !Array.isArray(data.cards)) {
+        showToast('导入失败：这不是 TreeNote 导出的 .json 图文件');
+        return;
+      }
+      var payload = { name: data.name, cards: data.cards };
+      if (typeof data.tidy === 'boolean') payload.tidy = data.tidy;
+      window.cardwall.importBoard(payload).then(function (r) {
+        if (!r || !r.ok) { showToast('导入失败'); return null; }
+        showToast('已导入「' + r.name + '」 · ' + r.cards + ' 张卡');
+        return openBoardById(r.id).then(function () { return renderHome(); });
+      }, function () { showToast('导入失败'); });
+    };
+    reader.onerror = function () { showToast('导入失败：无法读取文件'); };
+    reader.readAsText(file);
+  }
+
   function renameBoardById(id, currentName) {
     return askName({ title: '给这幅图起个名字', value: currentName || '' }).then(function (name) {
       if (name == null) return null;
@@ -1000,6 +1035,41 @@
   if (tidyBtn) tidyBtn.addEventListener('click', function () { tidyAll(); });
   var exportPdfBtn = document.getElementById('export-pdf-btn');
   if (exportPdfBtn) exportPdfBtn.addEventListener('click', function () { exportBoardPdf(); });
+
+  // Export menu: the ▾ toggle opens PNG / JSON; any press outside the wrap,
+  // a choice, or Esc closes it again.
+  if (exportMoreBtn && exportMenuEl) {
+    exportMoreBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = exportMenuEl.hidden;
+      closeExportMenu();
+      if (open) {
+        exportMenuEl.hidden = false;
+        exportMoreBtn.setAttribute('aria-expanded', 'true');
+      }
+    });
+  }
+  if (exportPngBtn) exportPngBtn.addEventListener('click', function () { closeExportMenu(); exportBoardPng(); });
+  if (exportJsonBtn) exportJsonBtn.addEventListener('click', function () { closeExportMenu(); exportBoardJson(); });
+  window.addEventListener('pointerdown', function (e) {
+    if (exportMenuEl && !exportMenuEl.hidden &&
+        !(e.target && e.target.closest && e.target.closest('.export-wrap'))) {
+      closeExportMenu();
+    }
+  }, true);
+
+  // Library import: the hidden <input type=file> does the picking (works the
+  // same in Electron and the browser); the renderer parses, the bridge stores.
+  if (importBtn && importFileEl) {
+    importBtn.addEventListener('click', function () {
+      importFileEl.value = ''; // picking the same file twice still fires change
+      importFileEl.click();
+    });
+    importFileEl.addEventListener('change', function () {
+      var file = importFileEl.files && importFileEl.files[0];
+      if (file) importBoardFromFile(file);
+    });
+  }
 
   // Side editor wiring: live sync, finish, delete, and Enter-to-note.
   if (editorCloseEl) editorCloseEl.addEventListener('click', function () { commitEdit(); });
@@ -1534,48 +1604,106 @@
     }
   }
 
-  // Export the current board as a PDF. The board is rasterised by the canvas
-  // renderer (so CJK text, card colours and bezier edges all come out exactly
-  // as on screen) and wrapped in a dependency-free PDF. Desktop routes the
-  // bytes through the main process for a native "Save As" dialog; the web
-  // edition downloads them directly in the browser.
+  // ---- export (PDF / PNG / JSON) -------------------------------------------
+  // The board is rasterised by the canvas renderer (so CJK text, card colours
+  // and bezier edges come out exactly as on screen). PDF wraps the JPEG in a
+  // dependency-free PDF; PNG is the same render encoded losslessly; JSON is
+  // the board itself as data — the bridge from the web "试衣间" into the
+  // desktop "书房", and a backup.
   // Cards the user can actually see: a folded branch is excluded from export
-  // so the PDF matches the screen (a hidden subtree must not inflate the page).
+  // so the export matches the screen (a hidden subtree must not inflate the page).
   function visibleCards() {
     var hidden = CardPhysics.hiddenSet(world);
     return world.cards.filter(function (c) { return !hidden.has(c.id); });
   }
 
+  function currentThemeName() {
+    var themeAttr = document.documentElement.getAttribute('data-theme');
+    return themeAttr === 'light' ? 'light' : 'dark';
+  }
+
+  function exportBaseName() {
+    return window.CardwallGeom ? window.CardwallGeom.sanitizeFilename(currentBoard.name) : 'TreeNote';
+  }
+
+  function closeExportMenu() {
+    if (!exportMenuEl) return;
+    exportMenuEl.hidden = true;
+    if (exportMoreBtn) exportMoreBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  // Hand bytes to the platform: desktop → native Save dialog; web → download.
+  function deliverFile(filename, bytes, kind) {
+    var bridge = window.cardwall;
+    if (bridge && typeof bridge.exportFile === 'function') {
+      return Promise.resolve(bridge.exportFile(filename, bytes, kind));
+    }
+    if (bridge && kind === 'pdf' && typeof bridge.exportPdf === 'function') {
+      return Promise.resolve(bridge.exportPdf(filename, bytes));
+    }
+    // Fallback anchor download (e.g. a smoke run without a bridge).
+    var mimes = { pdf: 'application/pdf', png: 'image/png', json: 'application/json' };
+    var blob = new Blob([bytes], { type: mimes[kind] || 'application/octet-stream' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    return Promise.resolve({ ok: true });
+  }
+
+  function renderForExport() {
+    return window.CardwallExport.renderBoardToPdf(visibleCards(), {
+      theme: currentThemeName(), title: currentBoard.name, dpi: 300
+    });
+  }
+
   function exportBoardPdf() {
     if (!window.CardwallExport || !window.CardwallPdf) return;
-    var themeAttr = document.documentElement.getAttribute('data-theme');
-    var themeName = themeAttr === 'light' ? 'light' : 'dark';
-    var render = window.CardwallExport.renderBoardToPdf(visibleCards(), {
-      theme: themeName, title: currentBoard.name, dpi: 300
-    });
+    var render = renderForExport();
     window.CardwallExport.buildPdfFromCanvas(render, 0.95).then(function (pdfBytes) {
-      var filename = (window.CardwallGeom ? window.CardwallGeom.sanitizeFilename(currentBoard.name) : 'TreeNote') + '.pdf';
-      if (window.cardwall && typeof window.cardwall.exportPdf === 'function') {
-        var done = window.cardwall.exportPdf(filename, pdfBytes);
+      return deliverFile(exportBaseName() + '.pdf', pdfBytes, 'pdf').then(function (r) {
         // The web edition downloads silently; confirm it so the click reads as
         // having worked. The desktop shows its own native save dialog instead.
-        if (done && typeof done.then === 'function') {
-          done.then(function (r) {
-            if (isWebPlatform && (!r || r.ok !== false)) showToast('已下载 PDF');
-          });
-        }
-      } else {
-        // Fallback anchor download (e.g. a smoke run without a bridge).
-        var blob = new Blob([pdfBytes], { type: 'application/pdf' });
-        var url = URL.createObjectURL(blob);
-        var a = document.createElement('a');
-        a.href = url; a.download = filename;
-        document.body.appendChild(a); a.click();
-        document.body.removeChild(a);
-        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-      }
+        if (isWebPlatform && (!r || r.ok !== false)) showToast('已下载 PDF');
+      });
     }).catch(function (err) {
       console.error('cardwall: PDF export failed', err);
+    });
+  }
+
+  function exportBoardPng() {
+    if (!window.CardwallExport) return;
+    var render = renderForExport();
+    window.CardwallExport.buildPngFromCanvas(render).then(function (pngBytes) {
+      return deliverFile(exportBaseName() + '.png', pngBytes, 'png').then(function (r) {
+        if (isWebPlatform && (!r || r.ok !== false)) showToast('已下载 PNG');
+      });
+    }).catch(function (err) {
+      console.error('cardwall: PNG export failed', err);
+    });
+  }
+
+  // The portable board file: the vault's shape plus the board name.
+  function boardExportPayload() {
+    var data = serialize();
+    return {
+      version: 1,
+      name: currentBoard.name,
+      exportedAt: new Date().toISOString(),
+      tidy: !!data.tidy,
+      cards: data.cards
+    };
+  }
+
+  function exportBoardJson() {
+    var text = JSON.stringify(boardExportPayload(), null, 2);
+    var bytes = new TextEncoder().encode(text);
+    deliverFile(exportBaseName() + '.json', bytes, 'json').then(function (r) {
+      if (isWebPlatform && (!r || r.ok !== false)) showToast('已下载 JSON');
+    }).catch(function (err) {
+      console.error('cardwall: JSON export failed', err);
     });
   }
 
@@ -1844,6 +1972,12 @@
     // The editor (viewport handler) already consumed this key; without this
     // guard an Escape that closes the editor would also clear the selection.
     if (e.defaultPrevented) return;
+    // An open export menu eats the first Escape.
+    if (e.key === 'Escape' && exportMenuEl && !exportMenuEl.hidden) {
+      e.preventDefault();
+      closeExportMenu();
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'L' || e.key === 'l')) {
       e.preventDefault();
       toggleTheme(); // works while editing too
