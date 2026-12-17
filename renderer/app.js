@@ -54,6 +54,14 @@
   var importBtn = document.getElementById('import-json-btn');
   var importFileEl = document.getElementById('import-file');
 
+  // In-canvas find bar.
+  var findBarEl = document.getElementById('find-bar');
+  var findInputEl = document.getElementById('find-input');
+  var findCountEl = document.getElementById('find-count');
+  var findPrevBtn = document.getElementById('find-prev');
+  var findNextBtn = document.getElementById('find-next');
+  var findCloseBtn = document.getElementById('find-close');
+
   // ---- world setup -------------------------------------------------------
   // Preset card colours — a whitelist, so a hand-edited board file can never
   // inject an arbitrary value into the DOM (main.js sanitises to the same
@@ -718,6 +726,7 @@
   // ---- home: the board library ------------------------------------------------
   function showHome(on) {
     closeExportMenu();
+    closeFind();
     homeEl.hidden = !on;
     if (on) {
       renderHome();
@@ -1226,6 +1235,7 @@
     world.cards.forEach(measure);
     if (selectedId && !CardPhysics.findCard(world, selectedId)) selectedId = null;
     syncDOM();
+    if (findState && findState.query) refreshFind(false); // DOM was rebuilt: re-mark matches
     if (selectedId && cardEls.get(selectedId)) cardEls.get(selectedId).classList.add('selected');
   }
 
@@ -1945,6 +1955,143 @@
     if (card) { measure(card); syncDOM(); }
   });
 
+  // ---- in-canvas find (⌘/Ctrl+F) --------------------------------------------
+  // Searches every card's title + note, rings all matches, and lets Enter /
+  // Shift+Enter walk them (expanding a folded ancestor and centring the card
+  // on the way). Purely a view: never edits or persists anything.
+  var findState = { query: '', matches: [], index: -1, jumped: false };
+
+  function clearFindMarks() {
+    cardEls.forEach(function (el) { el.classList.remove('find-hit', 'find-current'); });
+  }
+
+  function findMatches(query) {
+    var needle = String(query || '').trim().toLowerCase();
+    if (!needle) return [];
+    return world.cards.filter(function (c) {
+      return String(c.title || '').toLowerCase().indexOf(needle) >= 0 ||
+        String(c.note || '').toLowerCase().indexOf(needle) >= 0;
+    });
+  }
+
+  function highlightFind() {
+    clearFindMarks();
+    if (!findState.query) return;
+    findState.matches.forEach(function (c) {
+      var el = cardEls.get(c.id);
+      if (el) el.classList.add('find-hit');
+    });
+    var cur = findState.index >= 0 ? findState.matches[findState.index] : null;
+    var curEl = cur ? cardEls.get(cur.id) : null;
+    if (curEl) curEl.classList.add('find-current');
+  }
+
+  function updateFindCount() {
+    if (!findCountEl) return;
+    var total = findState.matches.length;
+    if (!findState.query) { findCountEl.textContent = ''; return; }
+    if (!total) { findCountEl.textContent = '无匹配'; return; }
+    findCountEl.textContent = (findState.index + 1) + '/' + total;
+  }
+
+  // Unfold every collapsed ancestor so the found card is actually on screen.
+  function revealForFind(card) {
+    var changed = false;
+    var cur = card;
+    var guard = 0;
+    while (cur && cur.parent && guard++ < 1000) {
+      var p = CardPhysics.findCard(world, cur.parent);
+      if (p && p.collapsed) { p.collapsed = false; changed = true; }
+      cur = p;
+    }
+    if (changed) {
+      CardPhysics.computeTreeLayout(world);
+      if (world.tidy) world.cards.forEach(function (c) { c.awake = true; c.still = 0; });
+      markDirty();
+    }
+    return changed;
+  }
+
+  function focusFoundCard(card) {
+    if (!card) return;
+    revealForFind(card);
+    select(card.id);
+    syncDOM();
+    // Centre the match in the viewport at the current zoom.
+    var vw = viewport.clientWidth, vh = viewport.clientHeight;
+    onUserInteract();
+    tweenTo({ x: vw / 2 - card.x * view.scale, y: vh / 2 - card.y * view.scale, scale: view.scale });
+  }
+
+  function refreshFind(resetIndex) {
+    if (findInputEl) findState.query = findInputEl.value || '';
+    findState.matches = findMatches(findState.query);
+    if (!findState.matches.length) findState.index = -1;
+    else if (resetIndex || findState.index < 0 || findState.index >= findState.matches.length) findState.index = 0;
+    if (resetIndex) findState.jumped = false;
+    highlightFind();
+    updateFindCount();
+  }
+
+  function stepFind(delta) {
+    var total = findState.matches.length;
+    if (!total) return;
+    if (!findState.jumped) {
+      findState.jumped = true;
+      if (delta < 0) findState.index = total - 1; // Shift+Enter starts from the last
+    } else {
+      findState.index = (findState.index + delta + total) % total;
+    }
+    highlightFind();
+    updateFindCount();
+    focusFoundCard(findState.matches[findState.index]);
+  }
+
+  function openFind() {
+    if (!findBarEl || homeVisible()) return;
+    if (guidanceEl && !guidanceEl.hidden) return;
+    findBarEl.hidden = false;
+    if (findInputEl) {
+      findInputEl.focus();
+      try { findInputEl.select(); } catch (err) { /* noop */ }
+    }
+    refreshFind(false);
+  }
+
+  function closeFind() {
+    if (!findBarEl) return;
+    findBarEl.hidden = true;
+    findState.query = '';
+    findState.matches = [];
+    findState.index = -1;
+    findState.jumped = false;
+    if (findInputEl) findInputEl.value = '';
+    clearFindMarks();
+    updateFindCount();
+  }
+
+  if (findInputEl) {
+    findInputEl.addEventListener('input', function () { refreshFind(true); });
+    findInputEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+    });
+  }
+  if (findPrevBtn) findPrevBtn.addEventListener('click', function () { stepFind(-1); });
+  if (findNextBtn) findNextBtn.addEventListener('click', function () { stepFind(1); });
+  if (findCloseBtn) findCloseBtn.addEventListener('click', function () { closeFind(); });
+
+  window.__cardwallFindInfo = function () {
+    return {
+      open: !!findBarEl && !findBarEl.hidden,
+      query: findState.query,
+      matches: findState.matches.length,
+      index: findState.index,
+      hits: document.querySelectorAll('.card.find-hit').length,
+      current: document.querySelectorAll('.card.find-current').length
+    };
+  };
+
   // ---- theme ---------------------------------------------------------------
   // Dark is the default. Cmd/Ctrl+Shift+L cycles dark -> light -> auto, where
   // auto follows the OS (prefers-color-scheme) live. The chosen mode is
@@ -2034,9 +2181,25 @@
       return;
     }
     if (homeVisible()) {
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        if (homeSearchEl) { homeSearchEl.focus(); homeSearchEl.select(); }
+        return;
+      }
       if (e.key === 'Escape' || e.key === 'h' || e.key === 'H') {
         e.preventDefault();
         if (currentBoard.id) showHome(false);
+      }
+      return;
+    }
+    // Find in the current board (⌘/Ctrl+F): open the bar, or refocus it.
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'f' || e.key === 'F')) {
+      e.preventDefault();
+      if (editingId) commitEdit(); // don't leave the side panel hanging open
+      if (findBarEl && !findBarEl.hidden) {
+        if (findInputEl) { findInputEl.focus(); findInputEl.select(); }
+      } else {
+        openFind();
       }
       return;
     }

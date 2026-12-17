@@ -44,6 +44,16 @@
       </div>
     </div>
 
+    <!-- In-canvas find (⌘/Ctrl+F): searches card titles + notes, rings every
+         match, Enter / Shift+Enter jumps (expanding a folded ancestor). -->
+    <div id="find-bar" hidden role="search" aria-label="在这幅图里找卡片">
+      <input id="find-input" type="search" placeholder="找标题或内容…" autocomplete="off" spellcheck="false" aria-label="找卡片">
+      <span id="find-count" aria-live="polite"></span>
+      <button id="find-prev" type="button" title="上一个（Shift+Enter）" aria-label="上一个匹配">↑</button>
+      <button id="find-next" type="button" title="下一个（Enter）" aria-label="下一个匹配">↓</button>
+      <button id="find-close" type="button" title="关闭（Esc）" aria-label="关闭查找">✕</button>
+    </div>
+
     <!-- Web-only: the browser keeps nothing. The Guidance note alone was too
          easy to never see, so the web edition also shows a persistent strip
          that the visitor can dismiss for the session. -->
