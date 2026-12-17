@@ -215,19 +215,41 @@
         return Promise.resolve({ ok: true });
       },
 
+      // Import a board the renderer parsed from a .json file. Mirrors main.js's
+      // boards:import: sanitise, then store under a NEW id (never overwrites).
+      importBoard: function (data) {
+        if (!data || typeof data !== 'object' || !Array.isArray(data.cards)) {
+          return Promise.resolve({ ok: false, error: 'not a board' });
+        }
+        var clean = sanitizeBoard(data);
+        var id = newBoardId();
+        var name = cleanName(data.name);
+        var board = {
+          version: 1, name: name, savedAt: new Date().toISOString(), cards: clean.cards
+        };
+        if (clean.tidy !== undefined) board.tidy = clean.tidy;
+        boards[id] = board;
+        order.push(id);
+        return Promise.resolve({ ok: true, id: id, name: name, cards: clean.cards.length });
+      },
+
       // No loadSession/saveSession here on purpose: the web edition keeps
       // nothing across reloads, so there is no session to restore.
 
-      // Export: the renderer hands us the PDF bytes; the browser downloads them
+      // Export: the renderer hands us the bytes; the browser downloads them
       // directly (the web edition has no filesystem to save into). Mirrors the
-      // desktop bridge's exportPdf contract so app.js needs no platform branch.
-      exportPdf: function (filename, bytes) {
+      // desktop bridge's exportFile(filename, bytes, kind) contract so app.js
+      // needs no platform branch.
+      exportFile: function (filename, bytes, kind) {
+        var mimes = { pdf: 'application/pdf', png: 'image/png', json: 'application/json' };
+        var exts = { pdf: '.pdf', png: '.png', json: '.json' };
+        var key = mimes[kind] ? kind : 'pdf';
         try {
-          var blob = new Blob([bytes], { type: 'application/pdf' });
+          var blob = new Blob([bytes], { type: mimes[key] });
           var url = URL.createObjectURL(blob);
           var a = document.createElement('a');
           a.href = url;
-          a.download = filename || 'cardwall.pdf';
+          a.download = filename || ('cardwall' + exts[key]);
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
@@ -236,6 +258,10 @@
         } catch (e) {
           return Promise.resolve({ ok: false, error: String(e) });
         }
+      },
+
+      exportPdf: function (filename, bytes) {
+        return win.cardwall.exportFile(filename, bytes, 'pdf');
       }
     };
     return true;

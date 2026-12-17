@@ -12,11 +12,15 @@ contextBridge.exposeInMainWorld('cardwall', {
   deleteBoard: (id) => ipcRenderer.invoke('boards:delete', id),
   // Favourite / pin: floats a board to the top of the library.
   pinBoard: (id, pinned) => ipcRenderer.invoke('boards:pin', id, pinned),
+  // Import a board read from a .json file (renderer parses, main sanitises
+  // and stores it under a fresh id).
+  importBoard: (data) => ipcRenderer.invoke('boards:import', data),
   // Desktop only: the web bridge exposes neither, and the renderer skips the
   // whole restore path when they are absent.
   loadSession: () => ipcRenderer.invoke('session:load'),
   saveSession: (session) => ipcRenderer.invoke('session:save', session),
-  // Export: the renderer builds the PDF bytes; the main process shows a native
-  // "Save As" dialog and writes the file.
-  exportPdf: (filename, bytes) => ipcRenderer.invoke('export:pdf', filename, bytes)
+  // Export: the renderer builds the bytes; the main process shows a native
+  // "Save As" dialog and writes the file. `kind` picks the dialog (pdf/png/json).
+  exportPdf: (filename, bytes) => ipcRenderer.invoke('export:pdf', filename, bytes),
+  exportFile: (filename, bytes, kind) => ipcRenderer.invoke('export:file', filename, bytes, kind)
 });

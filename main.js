@@ -438,20 +438,47 @@ ipcMain.handle('boards:delete', async (event, id) => {
   }
 });
 
-// Export the board as a PDF. The renderer rasterises the canvas and hands us
-// the bytes; we show a native "Save As" dialog pre-filled with the board name
-// and write the file. Cancelling returns { ok:false, canceled:true } so the
+// Import a board from a JSON file the renderer read (the "试衣间 -> 书房"
+// bridge / backup restore). Untrusted input: sanitize first, then always
+// allocate a NEW id so an import can never overwrite an existing board.
+ipcMain.handle('boards:import', (event, data) => {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.cards)) {
+    return { ok: false, error: 'not a board' };
+  }
+  try {
+    const clean = sanitizeBoard(data);
+    const id = newBoardId();
+    const name = cleanName(data.name);
+    const board = { version: 1, name, savedAt: new Date().toISOString(), cards: clean.cards };
+    if (clean.tidy !== undefined) board.tidy = clean.tidy;
+    writeBoardFile(id, board);
+    return { ok: true, id, name, cards: clean.cards.length };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+});
+
+// Export the board as a file (PDF / PNG / JSON). The renderer builds the
+// bytes; we show a native "Save As" dialog pre-filled with the board name and
+// write the file. Cancelling returns { ok:false, canceled:true } so the
 // renderer can stay silent. (The web edition never reaches this — its bridge
 // downloads the bytes directly in the browser.)
-ipcMain.handle('export:pdf', async (event, filename, bytes) => {
+const EXPORT_KINDS = {
+  pdf: { title: '导出 PDF', label: 'PDF 文档', ext: 'pdf' },
+  png: { title: '导出 PNG', label: 'PNG 图片', ext: 'png' },
+  json: { title: '导出 TreeNote 图', label: 'TreeNote 图（JSON）', ext: 'json' }
+};
+
+async function saveBytesWithDialog(event, filename, bytes, kind) {
   try {
-    const safeName = String(filename || 'cardwall.pdf');
+    const meta = EXPORT_KINDS[kind] || EXPORT_KINDS.pdf;
+    const safeName = path.basename(String(filename || ('cardwall.' + meta.ext)).replace(/[\\/]/g, '_'));
     const defaultPath = path.join(app.getPath('downloads'), safeName);
     const win = event.sender ? BrowserWindow.fromWebContents(event.sender) : null;
     const { canceled, filePath } = await dialog.showSaveDialog(win || null, {
-      title: '导出 PDF',
+      title: meta.title,
       defaultPath: defaultPath,
-      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }]
+      filters: [{ name: meta.label, extensions: [meta.ext] }]
     });
     if (canceled || !filePath) return { ok: false, canceled: true };
     fs.writeFileSync(filePath, Buffer.from(bytes));
@@ -459,7 +486,10 @@ ipcMain.handle('export:pdf', async (event, filename, bytes) => {
   } catch (e) {
     return { ok: false, error: String(e) };
   }
-});
+}
+
+ipcMain.handle('export:pdf', (event, filename, bytes) => saveBytesWithDialog(event, filename, bytes, 'pdf'));
+ipcMain.handle('export:file', (event, filename, bytes, kind) => saveBytesWithDialog(event, filename, bytes, kind));
 
 // ---- application menu -----------------------------------------------------
 // Electron's default Edit menu would swallow Cmd+Z and run the page's native
