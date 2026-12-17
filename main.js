@@ -640,7 +640,7 @@ function createWindow() {
         // Export: render the live board to a canvas, wrap it in a PDF and make
         // sure we get a real, well-formed %PDF file back (no dialog in smoke).
         const exportChk = await win.webContents.executeJavaScript('window.__cardwallExportCheck()');
-        const okExport = !!exportChk && exportChk.ok;
+        const okExport = !!exportChk && exportChk.ok && exportChk.pngOk && exportChk.jsonOk;
         console.log('[smoke] export-check:', JSON.stringify(exportChk), okExport ? 'PASS' : 'FAIL');
         if (!okExport) { app.exit(1); return; }
         // Guidance: the top-bar clutter is now one floating, blurred, modal
