@@ -85,7 +85,7 @@ Press `H`, or click **Home** in the top bar (right next to one-click tidy). Name
 
 ## Download
 
-[GitHub Releases](https://github.com/Franky100-pig/TreeNote/releases/latest) ships (currently **v0.10.0**):
+[GitHub Releases](https://github.com/Franky100-pig/TreeNote/releases/latest) ships (currently **v0.11.0**):
 
 - **macOS** (arm64) dmg — not code-signed, so the first launch needs **right-click → Open**, or run `xattr -dr com.apple.quarantine /Applications/cardwall.app`
 - **Windows** (x64) installer (`.exe`, assisted, no admin needed) + a portable `.zip`

@@ -85,7 +85,7 @@
 
 ## 下载
 
-[GitHub Releases](https://github.com/Franky100-pig/TreeNote/releases/latest) 提供（当前 **v0.10.0**）：
+[GitHub Releases](https://github.com/Franky100-pig/TreeNote/releases/latest) 提供（当前 **v0.11.0**）：
 
 - **macOS**（arm64）dmg——未做代码签名，首次启动需**右键 → 打开**，或执行 `xattr -dr com.apple.quarantine /Applications/cardwall.app`
 - **Windows**（x64）安装包（`.exe`，辅助安装、免管理员权限）+ 免安装 `.zip`
