@@ -31,6 +31,13 @@
       <button id="tidy-btn" type="button" title="一键整洁：把整面重新排成标准树（T）" aria-label="一键整洁">一键整洁</button>
       <button id="home-top-btn" type="button" title="返回首页（H）" aria-label="返回首页">返回首页</button>
       <button id="export-pdf-btn" type="button" title="导出 PDF（⌘/Ctrl+E）" aria-label="导出 PDF">导出 PDF</button>
+      <span class="export-wrap">
+        <button id="export-more-btn" type="button" title="更多导出：PNG 图片 / JSON 备份" aria-label="更多导出" aria-haspopup="true" aria-expanded="false">▾</button>
+        <span id="export-menu" class="export-menu" role="menu" hidden>
+          <button id="export-png-btn" type="button" role="menuitem" title="导出 PNG 图片：发微信、贴进 PPT 更顺手">导出 PNG 图片</button>
+          <button id="export-json-btn" type="button" role="menuitem" title="导出 .json：备份，或把网页版的图搬到桌面版">导出 JSON（备份 / 搬运）</button>
+        </span>
+      </span>
       <button id="guidance-btn" type="button" title="使用指南" aria-label="使用指南">Guidance</button>
     </header>
     <div id="viewport">
@@ -38,6 +45,16 @@
         <svg id="edges"></svg>
         <!-- cards injected by renderer/app.js -->
       </div>
+    </div>
+
+    <!-- In-canvas find (⌘/Ctrl+F): searches card titles + notes, rings every
+         match, Enter / Shift+Enter jumps (expanding a folded ancestor). -->
+    <div id="find-bar" hidden role="search" aria-label="在这幅图里找卡片">
+      <input id="find-input" type="search" placeholder="找标题或内容…" autocomplete="off" spellcheck="false" aria-label="找卡片">
+      <span id="find-count" aria-live="polite"></span>
+      <button id="find-prev" type="button" title="上一个（Shift+Enter）" aria-label="上一个匹配">↑</button>
+      <button id="find-next" type="button" title="下一个（Enter）" aria-label="下一个匹配">↓</button>
+      <button id="find-close" type="button" title="关闭（Esc）" aria-label="关闭查找">✕</button>
     </div>
 
     <!-- Web-only: the browser keeps nothing. The Guidance note alone was too
@@ -83,10 +100,12 @@
               <li><b>▾N</b>（卡片右下角）：折叠 / 展开这棵子树</li>
               <li><b>Delete</b>：删除选中节点（子节点自动上挂，可撤销）</li>
               <li><b>⌘/Ctrl+Z</b> 撤销；<b>⇧⌘Z</b> 重做（拖拽、改色、增删都可退）</li>
-              <li><b>图库顶部</b>：按名字搜索，按时间 / 名称 / 卡片数排序</li>
+              <li><b>Enter</b>（选中卡片时）：加一个同级兄弟；<b>Tab</b>：加子节点；<b>Shift+Tab</b>：提级到祖父</li>
+              <li><b>⌘/Ctrl+F</b>：在这幅图里找标题 / 内容（Enter 跳下一个，会顺手展开折叠住的祖先）</li>
+              <li><b>图库顶部</b>：按名字搜索，按时间 / 名称 / 卡片数排序；<b>导入 .json</b> 把导出的图搬进来（永远新建，不覆盖已有图）</li>
               <li><b>滚轮</b>：以光标为锚缩放；<b>拖空白</b>：平移</li>
               <li><b>⌘⇧L</b>：切换主题：深色 → 纸感浅色 → <b>跟随系统</b>（跟随系统会跟着 macOS 的深浅色实时变化）</li>
-              <li><b>导出 PDF</b>（⌘/Ctrl+E）：把当前这面墙导出成一份 PDF（整图缩进一页；桌面端弹出保存位置，网页端直接下载）</li>
+              <li><b>导出 PDF</b>（⌘/Ctrl+E）：整图缩进一页；点旁边的 <b>▾</b> 还能导出 <b>PNG 图片</b>（发微信 / 贴 PPT）和 <b>JSON</b>（备份，或把网页版的图搬进桌面版）。桌面端弹保存位置，网页端直接下载</li>
               <li><b>H</b>：返回首页 / 打开图库</li>
               <li><b>图库里的 ☆</b>：收藏这幅图——点一下变成 ★，它会浮到图库最前面（桌面版记住）</li>
             </ul>
@@ -113,8 +132,10 @@
           </div>
           <div class="home-head-actions">
             <button id="home-back" type="button">← 返回当前图</button>
+            <button id="import-json-btn" type="button" title="从 .json 文件导入一幅图（网页版搬进桌面版 / 恢复备份）">导入 .json</button>
             <button id="new-board" type="button">＋ 新建一幅</button>
           </div>
+          <input id="import-file" type="file" accept=".json,application/json" hidden aria-hidden="true" tabindex="-1">
         </header>
         <div class="home-tools">
           <input id="home-search" type="search" placeholder="搜索图名" autocomplete="off" spellcheck="false" aria-label="搜索图名">
