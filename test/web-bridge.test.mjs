@@ -469,3 +469,100 @@ test('web-bridge: exportPdf survives a missing document (non-browser env)', asyn
     globalThis.document = origDoc;
   }
 });
+
+test('web-bridge: exportFile picks the MIME type from the kind (PNG / JSON)', async () => {
+  const seen = [];
+  let current = null;
+  const origCreateObjectURL = globalThis.URL.createObjectURL;
+  const origBlob = globalThis.Blob;
+  const origDoc = globalThis.document;
+  const origSetTimeout = globalThis.setTimeout;
+
+  globalThis.URL.createObjectURL = () => 'blob:fake';
+  globalThis.Blob = class {
+    constructor(parts, opts) {
+      current = { bytes: new Uint8Array(parts[0]), type: opts && opts.type };
+      seen.push(current);
+    }
+  };
+  globalThis.document = {
+    createElement() {
+      const a = { click() { a.clicked = true; } };
+      return a;
+    },
+    body: { appendChild() {}, removeChild() {} }
+  };
+  globalThis.setTimeout = () => 0;
+
+  try {
+    const { win } = makeWorld();
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const r1 = await win.cardwall.exportFile('图.png', png, 'png');
+    assert.equal(r1.ok, true);
+    assert.equal(current.type, 'image/png');
+    assert.deepEqual(current.bytes, png);
+
+    const json = new TextEncoder().encode('{"cards":[]}');
+    const r2 = await win.cardwall.exportFile('图.json', json, 'json');
+    assert.equal(r2.ok, true);
+    assert.equal(current.type, 'application/json');
+    assert.deepEqual(current.bytes, json);
+    assert.equal(seen.length, 2);
+
+    // Unknown kinds degrade to PDF rather than throwing.
+    const r3 = await win.cardwall.exportFile('x', new Uint8Array([1]), 'nope');
+    assert.equal(r3.ok, true);
+    assert.equal(current.type, 'application/pdf');
+  } finally {
+    globalThis.URL.createObjectURL = origCreateObjectURL;
+    globalThis.Blob = origBlob;
+    globalThis.document = origDoc;
+    globalThis.setTimeout = origSetTimeout;
+  }
+});
+
+test('web-bridge: importBoard stores a sanitised copy under a fresh id (never overwrites)', async () => {
+  const { win } = makeWorld();
+  const existing = await win.cardwall.createBoard('原图');
+  await win.cardwall.saveBoard(existing.id, {
+    cards: [{ id: 'a', title: 'keep me', x: 0, y: 0, parent: null }], tidy: false
+  });
+
+  const res = await win.cardwall.importBoard({
+    name: '  搬过来的图  ',
+    tidy: false,
+    cards: [
+      // parent declared AFTER the child, colour whitelisted, folded flag kept
+      { id: 'a', title: '导入一', note: 'note', x: 10, y: 20, parent: 'b', color: 'rose', collapsed: true },
+      { id: 'b', title: '导入二', x: 30, y: 40, parent: null, color: 'nonsense' }
+    ]
+  });
+  assert.equal(res.ok, true);
+  assert.ok(res.id && res.id !== existing.id, 'import always gets a new id');
+  assert.equal(res.name, '搬过来的图');
+  assert.equal(res.cards, 2);
+
+  const opened = await win.cardwall.openBoard(res.id);
+  assert.equal(opened.name, '搬过来的图');
+  assert.equal(opened.tidy, false);
+  assert.equal(opened.cards.length, 2);
+  assert.equal(opened.cards[0].parent, 'b');
+  assert.equal(opened.cards[0].color, 'rose');
+  assert.equal(opened.cards[0].collapsed, true);
+  assert.equal(opened.cards[1].color, null);
+
+  // The board that was already there is untouched (same id is a new board).
+  const original = await win.cardwall.openBoard(existing.id);
+  assert.equal(original.cards.length, 1);
+  assert.equal(original.cards[0].title, 'keep me');
+  assert.equal((await win.cardwall.listBoards()).length, 2);
+});
+
+test('web-bridge: importBoard rejects junk without touching the library', async () => {
+  const { win } = makeWorld();
+  for (const bad of [null, undefined, 'x', 42, {}, { cards: 'nope' }]) {
+    const res = await win.cardwall.importBoard(bad);
+    assert.equal(res.ok, false);
+  }
+  assert.equal((await win.cardwall.listBoards()).length, 0);
+});
