@@ -1465,6 +1465,44 @@
     return true;
   }
 
+  // ---- outline keys: Enter = sibling, Tab = child, Shift+Tab = outdent ----
+  // The keyboard shape every outliner (Workflowy / 幕布) teaches: create the
+  // next card at the same level, or dive one level deeper; Shift+Tab climbs
+  // back to the grandparent (a top-level card stays put).
+  function isFormControl(el) {
+    if (!el || el === window || el === document) return false;
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.tagName === 'BUTTON') return true;
+    return el.isContentEditable === true;
+  }
+
+  function outlineSibling(card) {
+    if (card.parent) return createCard(null, card.parent);
+    // Top-level card: a new root beside it, one node gap to the right.
+    return createCard({ x: card.x + world.config.nodeGap, y: card.y }, null);
+  }
+
+  function outdentCard(id) {
+    var card = CardPhysics.findCard(world, id);
+    if (!card || !card.parent) return false;
+    var parent = CardPhysics.findCard(world, card.parent);
+    var target = parent && parent.parent ? parent.parent : null;
+    if (target === card.parent) return false;
+    var from = card.parent;
+    card.parent = target;
+    if (target) addEdgePath(card); else removeEdgePath(card.id);
+    var el = cardEls.get(card.id);
+    if (el) el.classList.toggle('card-root', !target);
+    var cid = card.id;
+    pushHistory({
+      type: 'reparent',
+      undo: function () { var c = CardPhysics.findCard(world, cid); if (c) c.parent = from; },
+      redo: function () { var c = CardPhysics.findCard(world, cid); if (c) c.parent = target; }
+    });
+    markDirty();
+    syncDOM();
+    return true;
+  }
+
   // Fold / unfold a branch. A folded card stays visible but is packed as a
   // leaf; its whole subtree is hidden from layout, picking and export. In tidy
   // mode every card is woken so the tree closes the gap right away.
@@ -2027,6 +2065,19 @@
       if (e.key === 'Escape') { e.preventDefault(); commitEdit(); }
       else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commitEdit(); }
       return;
+    }
+    // Outline keys (a card is selected, not typing): Enter → sibling,
+    // Tab → child, Shift+Tab → outdent. Form controls keep their own keys.
+    if (selectedId && !isFormControl(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === 'Enter') {
+        var selForEnter = CardPhysics.findCard(world, selectedId);
+        if (selForEnter) { e.preventDefault(); outlineSibling(selForEnter); return; }
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        if (e.shiftKey) outdentCard(selectedId);
+        else createCard(null, selectedId);
+        return;
+      }
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
       e.preventDefault();
